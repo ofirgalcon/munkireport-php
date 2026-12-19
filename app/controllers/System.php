@@ -5,6 +5,7 @@ use \Controller, \View;
 use munkireport\lib\Database;
 use munkireport\lib\Widgets;
 use munkireport\lib\Modules;
+use munkireport\lib\Dashboard;
 class System extends Controller
 {
     public function __construct()
@@ -105,16 +106,6 @@ class System extends Controller
         $encKey = conf('encryption_key');
         $encSet = is_string($encKey) && $encKey !== '';
 
-        // Origin lock: status only — never return ORIGIN_SECRET.
-        $originLock = function_exists('mr_require_cloudflare_enabled')
-            ? mr_require_cloudflare_enabled()
-            : false;
-        $publicHosts = function_exists('mr_public_hosts') ? mr_public_hosts() : array();
-        $publicHostValue = $publicHosts !== array() ? implode(', ', $publicHosts) : 'not_set';
-        $secretRaw = getenv('ORIGIN_SECRET');
-        $secretOk = is_string($secretRaw) && strlen($secretRaw) >= 16;
-        $originIncomplete = $originLock && ($publicHosts === array() || ! $secretOk);
-
         // Version is shown once in the page title label; keep it out of the App panel rows.
         jsonView(array(
             'rows' => array(
@@ -122,21 +113,6 @@ class System extends Controller
                 array('i18n' => 'system.app.debug', 'value' => $debug ? 'on' : 'off', 'level' => $debug ? 'warning' : 'success'),
                 array('i18n' => 'system.app.local_writable', 'value' => $localWritable, 'level' => $localWritable ? '' : 'danger'),
                 array('i18n' => 'system.app.encryption_key', 'value' => $encSet ? 'set' : 'not_set', 'level' => $encSet ? 'success' : 'danger'),
-                array(
-                    'i18n' => 'system.app.origin_lock',
-                    'value' => $originLock ? 'on' : 'off',
-                    'level' => $originIncomplete ? 'danger' : ($originLock ? 'success' : 'default'),
-                ),
-                array(
-                    'i18n' => 'system.app.public_host',
-                    'value' => $publicHostValue,
-                    'level' => ($originLock && $publicHosts === array()) ? 'danger' : ($publicHosts === array() ? 'default' : ''),
-                ),
-                array(
-                    'i18n' => 'system.app.origin_secret',
-                    'value' => $secretOk ? 'set' : 'not_set',
-                    'level' => ($originLock && ! $secretOk) ? 'danger' : ($secretOk ? 'success' : 'default'),
-                ),
             ),
             'version' => $version,
         ));
@@ -349,16 +325,22 @@ class System extends Controller
                 $view = 'system/status';
                 break;
             case 'widget_gallery':
-                $index = $this->galleryIndex();
-                $total = 0;
-                foreach ($index as $letterInfo) {
-                    $total += (int) $letterInfo['count'];
+                $moduleManager = getMrModuleObj();
+                $layoutList = [];
+                foreach($moduleManager->loadInfo(true)->getWidgets() as $widget){
+                    $widgetName = str_replace('_widget', '', $widget->name);
+                    $layoutList[$widgetName] = [
+                        'widget_obj' => $widget,
+                    ];
                 }
-                $data['page'] = 'clients';
-                $data['gallery_letters'] = $index;
-                $data['gallery_total'] = $total;
-                $view = 'system/widget_gallery';
-                break;
+                $gallery = [
+                    'search_paths' => [],
+                    'template' => 'system/widget_gallery',
+                    'default_layout' => $layoutList,
+                ];
+                $db = new Dashboard($gallery, false);
+                $db->render('default');
+                return;
             case 'database':
                 $data['page'] = 'clients';
                 $data['scripts'] = array("clients/client_list.js");
@@ -377,132 +359,4 @@ class System extends Controller
         view($view, $data);
     }
 
-    /**
-     * Widget markup for one module under a gallery letter.
-     *
-     * @param string $letter A–Z, or "other" for module names that do not start with a letter
-     * @param string $module Module directory name
-     */
-    public function gallery($letter = '', $module = '')
-    {
-        $key = strtoupper((string) $letter);
-        if ($key === 'OTHER') {
-            $key = '#';
-        }
-        if ($key !== '#' && ! preg_match('/^[A-Z]$/', $key)) {
-            header('HTTP/1.1 404 Not Found');
-            echo 'Unknown letter';
-            return;
-        }
-
-        $module = (string) $module;
-        if ($module === '' || ! preg_match('/^[a-z0-9_]+$/i', $module)) {
-            header('HTTP/1.1 404 Not Found');
-            echo 'Unknown module';
-            return;
-        }
-
-        $groups = $this->galleryByLetter();
-        if (! isset($groups[$key][$module])) {
-            header('HTTP/1.1 404 Not Found');
-            echo 'Unknown module';
-            return;
-        }
-
-        header('Content-Type: text/html; charset=utf-8');
-        header('Cache-Control: private, max-age=300');
-        header('X-Content-Type-Options: nosniff');
-
-        $widgetRenderer = new Widgets(conf('widget'));
-        $viewObj = new View();
-        foreach ($groups[$key][$module] as $name => $item) {
-            $obj = $item['widget_obj'];
-            echo '<div class="row">';
-            echo '<div class="col-lg-12"><h2>' . htmlspecialchars((string) $name, ENT_QUOTES, 'UTF-8') . '</h2></div>';
-            $widgetRenderer->view($viewObj, $name, $item);
-            $file = htmlspecialchars((string) $obj->view, ENT_QUOTES, 'UTF-8');
-            $ext = ($obj->type == 'yaml') ? '.yml' : '.php';
-            echo '<div class="col-md-6"><table class="table table-striped">';
-            echo '<tr><th data-i18n="widget.module"></th><td>';
-            echo htmlspecialchars((string) $obj->module, ENT_QUOTES, 'UTF-8');
-            if ($obj->active) {
-                echo ' <span class="label label-success pull-right" data-i18n="active"></span>';
-            } else {
-                echo ' <span class="label label-danger pull-right" data-i18n="inactive"></span>';
-            }
-            echo '</td></tr>';
-            echo '<tr><th data-i18n="widget.file_name"></th><td>' . $file . $ext . '</td></tr>';
-            echo '<tr><th data-i18n="widget.path"></th><td>' . htmlspecialchars((string) $obj->widget_file, ENT_QUOTES, 'UTF-8') . '</td></tr>';
-            echo '</table></div></div>';
-        }
-    }
-
-    /**
-     * Letter tabs with per-module widget counts for the gallery page.
-     *
-     * @return array letter => ['count' => int, 'modules' => [module => count]]
-     */
-    private function galleryIndex()
-    {
-        $index = array();
-        foreach ($this->galleryByLetter() as $letter => $modules) {
-            $moduleCounts = array();
-            $letterCount = 0;
-            foreach ($modules as $module => $items) {
-                $count = count($items);
-                $moduleCounts[$module] = $count;
-                $letterCount += $count;
-            }
-            $index[$letter] = array(
-                'count' => $letterCount,
-                'modules' => $moduleCounts,
-            );
-        }
-        return $index;
-    }
-
-    /**
-     * Widgets grouped by first letter of module name, then by module.
-     *
-     * @return array letter => [module => [widgetName => ['widget_obj' => object]]]
-     */
-    private function galleryByLetter()
-    {
-        $byLetter = array();
-        foreach (getMrModuleObj()->loadInfo(true)->getWidgets() as $widget) {
-            $widgetName = str_replace('_widget', '', $widget->name);
-            $moduleName = (string) $widget->module;
-            $char = strtoupper(substr($moduleName, 0, 1));
-            $letter = preg_match('/^[A-Z]$/', $char) ? $char : '#';
-            if (! isset($byLetter[$letter])) {
-                $byLetter[$letter] = array();
-            }
-            if (! isset($byLetter[$letter][$moduleName])) {
-                $byLetter[$letter][$moduleName] = array();
-            }
-            $byLetter[$letter][$moduleName][$widgetName] = array(
-                'widget_obj' => $widget,
-            );
-        }
-
-        foreach ($byLetter as $letter => $modules) {
-            foreach ($modules as $module => $items) {
-                uasort($items, function ($a, $b) {
-                    return strcasecmp($a['widget_obj']->name, $b['widget_obj']->name);
-                });
-                $modules[$module] = $items;
-            }
-            ksort($modules, SORT_NATURAL | SORT_FLAG_CASE);
-            $byLetter[$letter] = $modules;
-        }
-
-        ksort($byLetter);
-        if (isset($byLetter['#'])) {
-            $other = $byLetter['#'];
-            unset($byLetter['#']);
-            $byLetter['#'] = $other;
-        }
-
-        return $byLetter;
-    }
 }

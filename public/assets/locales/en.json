@@ -413,13 +413,7 @@
             "local_writable": "Local directory writable",
             "local_writable_tooltip": "LOCAL path must be writable for caches and temp files.",
             "encryption_key": "Encryption key",
-            "encryption_key_tooltip": "Encrypts sensitive database fields. Required; value never shown.",
-            "origin_lock": "Cloudflare origin lock",
-            "origin_lock_tooltip": "Blocks requests that bypass Cloudflare when REQUIRE_CLOUDFLARE is on.",
-            "public_host": "Public host",
-            "public_host_tooltip": "Hostnames allowed under origin lock (PUBLIC_HOST).",
-            "origin_secret": "Origin secret",
-            "origin_secret_tooltip": "Shared secret Cloudflare must send in the origin header."
+            "encryption_key_tooltip": "Encrypts sensitive database fields. Required; value never shown."
         },
         "server": {
             "title": "Server",
