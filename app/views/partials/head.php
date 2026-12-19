@@ -109,9 +109,6 @@
 				box-sizing: border-box;
 				line-height: 24px;
 			}
-			body.mr-client-titlebar-sticky .mr-client-titlebar .tab-btn {
-				font-size: 16px;
-			}
 			body.mr-client-titlebar-sticky .mr-client-titlebar #archive_button {
 				margin-left: 6px !important;
 				border-top-left-radius: 4px !important;
